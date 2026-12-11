@@ -30,11 +30,16 @@ Manage everything in **Settings → SSH 隧道 / SSH tunnels**.
   ProxyJump; `Include`/`Match` and `ProxyCommand` are not supported — the UI
   warns about the latter).
 
-## Install (local directory)
+## Install
 
-In the Web GUI: **Plugins → Add plugin →** pick this directory. The bundle's
-`node_modules` (if present) is used as-is; otherwise run `npm install` here
-first (all dependencies are pure JS — no compiler needed).
+Once published to npm, in the Web GUI: **Plugins → Add plugin →** type
+`dsh-ssh-tunnel-manager` — or the GitHub spec
+`github:Renzishi/dsh-ssh-tunnel-manager` — and DSH installs and enables the
+bundle for the profile.
+
+From a local checkout (development): pick the directory in the same dialog;
+run `npm install` there first if `node_modules` is absent (all dependencies
+are pure JS — no compiler needed).
 
 Requires DSH `^0.2.3-alpha.4` (see `engines.dsh` in `package.json`).
 
