@@ -1,5 +1,5 @@
 /**
- * dsh-tunnel-manager — client half.
+ * dsh-ssh-tunnel-manager — client half.
  *
  * Registers a Settings section ("SSH tunnels") that lists connections and
  * their live tunnel status, edits connection + forward-rule definitions,
@@ -9,14 +9,14 @@
  * packages are imported, per plugin UI practices.
  */
 window.__ModuleLoader__.load({
-  id: 'dsh-tunnel-manager',
+  id: 'dsh-ssh-tunnel-manager',
   factory(require) {
     const React = require('react');
     const h = React.createElement;
     const { useState, useEffect, useCallback, useSyncExternalStore } = React;
 
-    const NS = 'dsh-tunnel-manager';
-    const API = '/api/tunnel-manager';
+    const NS = 'dsh-ssh-tunnel-manager';
+    const API = '/api/ssh-tunnel-manager';
 
     const dictionaries = {
       zh: {
@@ -226,7 +226,7 @@ window.__ModuleLoader__.load({
     }
 
     async function api(path, body) {
-      const headers = { 'x-dsh-tunnel-manager': '1' };
+      const headers = { 'x-dsh-ssh-tunnel-manager': '1' };
       const init = { method: body ? 'POST' : 'GET', headers };
       if (body) {
         headers['content-type'] = 'application/json';
@@ -1109,7 +1109,7 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale'],
       apply(ctx) {
-        ctx.effect(() => ctx.locale.register(NS, dictionaries), 'dsh-tunnel-manager:dictionaries');
+        ctx.effect(() => ctx.locale.register(NS, dictionaries), 'dsh-ssh-tunnel-manager:dictionaries');
         const t = ctx.locale.bind(NS);
         const localeApi = {
           subscribe: (callback) => ctx.locale.subscribe(callback),
@@ -1119,7 +1119,7 @@ window.__ModuleLoader__.load({
           ctx.slots.register(
             {
               name: 'settings.section',
-              id: 'tunnel-manager',
+              id: 'ssh-tunnel-manager',
               order: 60,
               label: () => t('sectionLabel'),
               locale: NS,

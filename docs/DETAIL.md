@@ -1,4 +1,4 @@
-# SSH 隧道管理（dsh-tunnel-manager）
+# SSH 隧道管理（dsh-ssh-tunnel-manager）
 
 由 DeepSeek Harness 托管的通用 SSH 隧道管理器。你在设置页里定义 SSH 连接和转发规则，DSH 负责全部生命周期：启动时自动连接、断线自动重连、退出时自动断开——不需要任何手动终端命令。
 

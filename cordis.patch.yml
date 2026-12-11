@@ -1,4 +1,4 @@
 - insert:
     - id: tunnel-manager
-      name: 'dsh-tunnel-manager'
+      name: 'dsh-ssh-tunnel-manager'
       config: {}

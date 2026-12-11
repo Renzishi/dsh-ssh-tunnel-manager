@@ -1,4 +1,4 @@
-# dsh-tunnel-manager — Windows 安装说明
+# dsh-ssh-tunnel-manager — Windows 安装说明
 
 通用 SSH 隧道管理器：在 DSH 里定义 SSH 连接与转发规则（-L / -R / SOCKS5），
 DSH 负责连接、断线自动重连（指数退避）、退出自动断开。
@@ -12,8 +12,8 @@ DSH 负责连接、断线自动重连（指数退避）、退出自动断开。
 
 ## 安装步骤
 
-1. 把 `dsh-tunnel-manager` 文件夹解压/复制到 Windows 上任意位置，
-   例如 `C:\Users\<你的用户名>\dsh-tunnel-manager`
+1. 把 `dsh-ssh-tunnel-manager` 文件夹解压/复制到 Windows 上任意位置，
+   例如 `C:\Users\<你的用户名>\dsh-ssh-tunnel-manager`
    （路径建议避免中文和空格）。
 
 2. 打开 DSH Web GUI → **Plugins（插件）** 页 → **Add plugin（添加插件）**
@@ -41,11 +41,11 @@ DSH 负责连接、断线自动重连（指数退避）、退出自动断开。
 
 ## 验证安装成功
 
-- Plugins 页里 `dsh-tunnel-manager` 行显示为已启用；
+- Plugins 页里 `dsh-ssh-tunnel-manager` 行显示为已启用；
 - 设置导航里出现「SSH 隧道」条目；
 - 想进一步验证：随便建一条指向你能连通的 SSH 服务器的 -L 规则，
   看状态点变绿、`curl http://127.0.0.1:<本地端口>` 有响应。
 
 ## 卸载
 
-Plugins 页 → `dsh-tunnel-manager` → 移除/禁用；数据目录可手动删除。
+Plugins 页 → `dsh-ssh-tunnel-manager` → 移除/禁用；数据目录可手动删除。

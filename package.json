@@ -1,9 +1,27 @@
 {
-  "name": "dsh-tunnel-manager",
+  "name": "dsh-ssh-tunnel-manager",
   "version": "0.1.0",
-  "private": true,
   "license": "GPL-2.0-only",
+  "author": "renzishi",
   "description": "General-purpose SSH tunnel manager for DeepSeek Harness: -L/-R/SOCKS forwards, jump chains, auto-reconnect, host-key pinning.",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "cordis",
+    "ssh",
+    "tunnel",
+    "port-forward",
+    "socks5"
+  ],
+  "homepage": "https://github.com/Renzishi/dsh-ssh-tunnel-manager#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Renzishi/dsh-ssh-tunnel-manager.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Renzishi/dsh-ssh-tunnel-manager/issues"
+  },
   "type": "module",
   "exports": {
     ".": "./index.js",
@@ -19,7 +37,8 @@
     "locale/*.json",
     "docs",
     "icon.svg",
-    "README.md"
+    "README.md",
+    "WINDOWS-INSTALL.md"
   ],
   "scripts": {
     "test": "node --test test/"

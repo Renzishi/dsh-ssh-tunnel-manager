@@ -1,4 +1,4 @@
-# dsh-tunnel-manager
+# dsh-ssh-tunnel-manager
 
 General-purpose SSH tunnel manager for [DeepSeek Harness](https://github.com/deepseek-ai/dsh).
 DSH itself becomes the tunnel daemon: define SSH connections and forward rules,

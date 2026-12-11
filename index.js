@@ -1,5 +1,5 @@
 /**
- * dsh-tunnel-manager — host half.
+ * dsh-ssh-tunnel-manager — host half.
  *
  * Owns the tunnel engine lifecycle (start with the profile, stop on unload),
  * persists tunnel definitions under $DSH_HOME/data/tunnel-manager, stores
@@ -26,8 +26,8 @@ export const Config = schema.object({
   dataDir: schema.string().default(''),
 })
 
-const API_PREFIX = '/api/tunnel-manager'
-const TRUSTED_HEADER = 'x-dsh-tunnel-manager'
+const API_PREFIX = '/api/ssh-tunnel-manager'
+const TRUSTED_HEADER = 'x-dsh-ssh-tunnel-manager'
 const MAX_BODY_BYTES = 256 * 1024
 
 function headerValue(request, name) {
@@ -111,7 +111,7 @@ export function apply(ctx, config) {
 
   if (store.lastLoadError) {
     // Surfaced again through the state route; logged here for diagnostics.
-    console.warn(`[dsh-tunnel-manager] ${store.lastLoadError}`)
+    console.warn(`[dsh-ssh-tunnel-manager] ${store.lastLoadError}`)
   }
 
   ctx.effect(() => {

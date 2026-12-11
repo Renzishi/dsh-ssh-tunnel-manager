@@ -47,7 +47,7 @@ function loadClientModule(mockReact) {
   // eslint-disable-next-line no-new-func
   new Function('window', source)(windowStub)
   assert.ok(descriptor, 'client.js must call window.__ModuleLoader__.load')
-  assert.equal(descriptor.id, 'dsh-tunnel-manager')
+  assert.equal(descriptor.id, 'dsh-ssh-tunnel-manager')
   const requireShim = (name) => {
     if (name === 'react') return mockReact
     throw new Error(`unexpected require: ${name}`)
@@ -99,13 +99,13 @@ test('client module registers the settings section with locale props', () => {
   const ctx = makeMockCtx()
   module.apply(ctx)
 
-  assert.equal(ctx.__ns, 'dsh-tunnel-manager')
+  assert.equal(ctx.__ns, 'dsh-ssh-tunnel-manager')
   assert.ok(ctx.__dictionaries.zh && ctx.__dictionaries.en, 'zh+en dictionaries registered')
   assert.equal(ctx.registrations.length, 1, 'exactly one slot registration')
 
   const { desc, component } = ctx.registrations[0]
   assert.equal(desc.name, 'settings.section')
-  assert.equal(desc.id, 'tunnel-manager')
+  assert.equal(desc.id, 'ssh-tunnel-manager')
   assert.equal(typeof desc.label, 'function')
   assert.equal(desc.label(), 'sectionLabel', 'label thunk resolves through t()')
 
