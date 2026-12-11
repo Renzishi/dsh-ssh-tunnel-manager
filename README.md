@@ -1,5 +1,7 @@
 # dsh-ssh-tunnel-manager
 
+English | [简体中文](README.zh.md)
+
 General-purpose SSH tunnel manager for [DeepSeek Harness](https://github.com/deepseek-ai/dsh).
 DSH itself becomes the tunnel daemon: define SSH connections and forward rules,
 and DSH connects them at startup, keeps them alive, reconnects with exponential
@@ -43,7 +45,9 @@ are pure JS — no compiler needed).
 
 Requires DSH `^0.2.3-alpha.4` (see `engines.dsh` in `package.json`).
 
-Windows: see [`WINDOWS-INSTALL.md`](WINDOWS-INSTALL.md) (Chinese).
+Windows users: prefer key-file auth (the built-in OpenSSH agent has limited
+ssh2 compatibility); see [README.zh.md](README.zh.md) for Windows-specific
+notes in Chinese.
 
 ## Develop / test
 

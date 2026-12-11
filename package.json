@@ -38,7 +38,7 @@
     "docs",
     "icon.svg",
     "README.md",
-    "WINDOWS-INSTALL.md"
+    "README.zh.md"
   ],
   "scripts": {
     "test": "node --test test/"
