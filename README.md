@@ -74,3 +74,9 @@ test/               node:test suites (run via npm test)
 - Windows' built-in OpenSSH agent has limited compatibility with ssh2;
   prefer key-file auth.
 - No agent tools are registered (by design, for v1).
+
+## License
+
+GPL-2.0-only — see [LICENSE](LICENSE).
+
+Copyright (c) 2026 renzishi
