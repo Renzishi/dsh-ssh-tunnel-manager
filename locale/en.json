@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "SSH tunnels",
+    "description": "A general-purpose SSH tunnel manager owned by DSH. Define SSH connections (host, user, key/password/agent auth, jump chains) with any number of forward rules: local (-L), remote (-R), and SOCKS5 (-D). Tunnels connect automatically when DSH starts, reconnect with exponential backoff when the network drops, and close when DSH exits. Host keys are pinned (accept-new) and rejected on change; passwords are stored through the DSH credentials service, never in config or logs. Listeners bind 127.0.0.1 only. Limits: no .ppk keys, no ProxyCommand, no keyboard-interactive/2FA, SOCKS is TCP CONNECT only.",
+    "detail": "docs/DETAIL.md"
+  }
+}

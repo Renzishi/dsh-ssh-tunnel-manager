@@ -1,0 +1,46 @@
+{
+  "name": "dsh-tunnel-manager",
+  "version": "0.1.0",
+  "private": true,
+  "description": "General-purpose SSH tunnel manager for DeepSeek Harness: -L/-R/SOCKS forwards, jump chains, auto-reconnect, host-key pinning.",
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "lib",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test test/"
+  },
+  "dependencies": {
+    "@deepseek-ai/dsh-credentials": "^0.2.3-alpha.4",
+    "@deepseek-ai/schemastery": "^3.20.0-alpha.3",
+    "ssh-config": "^5.3.0",
+    "ssh2": "^1.17.0"
+  },
+  "engines": {
+    "dsh": "^0.2.3-alpha.4"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-settings"
+      ]
+    }
+  }
+}

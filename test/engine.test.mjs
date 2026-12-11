@@ -1,0 +1,465 @@
+/**
+ * Hermetic engine tests: an in-process ssh2 server stands in for a real
+ * sshd, so -L, SOCKS, reconnect, and host-key pinning are all exercised
+ * without touching the network beyond loopback.
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import net from 'node:net'
+import http from 'node:http'
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import ssh2 from 'ssh2'
+import { TunnelManager, resolveDefaultKeyPath } from '../lib/engine.js'
+import { Store } from '../lib/store.js'
+
+const { Server: SSHServer } = ssh2
+
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+async function waitFor(fn, timeoutMs = 10000, intervalMs = 50) {
+  const start = Date.now()
+  while (Date.now() - start < timeoutMs) {
+    if (fn()) return true
+    await delay(intervalMs)
+  }
+  return false
+}
+
+function makeHostKey() {
+  // ssh2 parses PKCS#1 PEM ("RSA PRIVATE KEY") and OPENSSH format keys;
+  // PKCS#8 ed25519 is not supported by its key parser.
+  const { privateKey } = crypto.generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: 'pkcs1', format: 'pem' },
+  })
+  return privateKey
+}
+
+function startHttpTarget() {
+  const server = http.createServer((request, response) => {
+    response.writeHead(200, { 'content-type': 'text/plain' })
+    response.end('pong')
+  })
+  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server)))
+}
+
+function startEchoTarget() {
+  const server = net.createServer((socket) => {
+    socket.on('error', () => {})
+    socket.on('data', (data) => socket.write(data))
+  })
+  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server)))
+}
+
+function startSshServer({ hostKey, password, fixedPort, acceptPublicKey = false }) {
+  // ssh2 emits 'authentication'/'tcpip' on the per-connection session, not
+  // on the Server instance; register them in the connection callback.
+  const sessions = new Set()
+  const server = new SSHServer({ hostKeys: [hostKey] }, (session) => {
+    sessions.add(session)
+    session.on('error', () => {})
+    session.on('close', () => sessions.delete(session))
+    session.on('authentication', (ctx) => {
+      if (ctx.method === 'publickey' && acceptPublicKey) ctx.accept()
+      else if (ctx.method === 'password' && ctx.password === password) ctx.accept()
+      else ctx.reject()
+    })
+    // -L support: bridge direct-tcpip channels to the requested target.
+    // The 'tcpip' event data carries { destIP, destPort, srcIP, srcPort }.
+    session.on('tcpip', (accept, reject, info) => {
+      const upstream = net.connect(info.destPort, info.destIP || '127.0.0.1', () => {
+        let stream
+        try {
+          stream = accept()
+        } catch {
+          upstream.destroy()
+          return
+        }
+        stream.on('error', () => upstream.destroy())
+        upstream.on('error', () => stream.destroy())
+        stream.on('close', () => upstream.destroy())
+        upstream.on('close', () => stream.destroy())
+        stream.pipe(upstream)
+        upstream.pipe(stream)
+      })
+      upstream.once('error', () => {
+        try {
+          reject()
+        } catch {
+          /* ignore */
+        }
+      })
+    })
+  })
+  server.on('error', () => {})
+  server.sessions = sessions
+  return new Promise((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(fixedPort || 0, '127.0.0.1', () => {
+      server.removeListener('error', reject)
+      resolve(server)
+    })
+  })
+}
+
+function closeServer(server) {
+  return new Promise((resolve) => {
+    try {
+      server.close(() => resolve())
+    } catch {
+      resolve()
+    }
+  })
+}
+
+/**
+ * Simulate a server crash: destroy live sessions (net.Server.close() would
+ * otherwise wait for them, and the client would never see the drop), then
+ * stop listening.
+ */
+async function killServer(server) {
+  for (const session of server.sessions || []) {
+    try {
+      session._sock?.destroy()
+    } catch {
+      /* ignore */
+    }
+  }
+  await closeServer(server)
+}
+
+function makeCredentials(secretMap) {
+  return {
+    async resolve(ref) {
+      return secretMap[ref]
+    },
+    async set(ref, value) {
+      secretMap[ref] = value
+    },
+    async unset(ref) {
+      delete secretMap[ref]
+    },
+    async describe(ref) {
+      return { configured: Boolean(secretMap[ref]) }
+    },
+  }
+}
+
+function baseConfig(sshPort, overrides = {}) {
+  return {
+    version: 1,
+    connections: [
+      {
+        id: 'c1',
+        name: 'test-conn',
+        enabled: true,
+        ssh: {
+          host: '127.0.0.1',
+          port: sshPort,
+          user: 'tester',
+          auth: { type: 'password', passwordRef: 'PW' },
+          ...overrides.ssh,
+        },
+      },
+    ],
+    forwards: overrides.forwards || [],
+  }
+}
+
+test('-L and SOCKS forwards work end-to-end and survive a server restart', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tm-engine-'))
+  const store = new Store({ dataDir: dir })
+  const secrets = { PW: 'secret' }
+  const credentials = makeCredentials(secrets)
+
+  const httpTarget = await startHttpTarget()
+  const httpPort = httpTarget.address().port
+  const echoTarget = await startEchoTarget()
+  const echoPort = echoTarget.address().port
+  const hostKey = makeHostKey()
+  let sshServer = await startSshServer({ hostKey, password: 'secret' })
+  const sshPort = sshServer.address().port
+
+  const manager = new TunnelManager({
+    store,
+    tunables: { reconnectBaseDelayMs: 200, reconnectMaxDelayMs: 1000, readyTimeoutMs: 5000 },
+    credentials,
+  })
+  manager.start()
+  t.after(async () => {
+    manager.stop()
+    httpTarget.close()
+    echoTarget.close()
+    await closeServer(sshServer)
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+
+  manager.reconcile(
+    baseConfig(sshPort, {
+      forwards: [
+        { id: 'f-local', connectionId: 'c1', type: 'local', localPort: 0, remoteHost: '127.0.0.1', remotePort: httpPort, enabled: true },
+        { id: 'f-socks', connectionId: 'c1', type: 'socks', localPort: 0, enabled: true },
+      ],
+    }),
+  )
+
+  assert.ok(
+    await waitFor(() => manager.state().connections[0]?.phase === 'connected'),
+    'connection should reach connected phase',
+  )
+  // Host key was pinned on first connect (accept-new).
+  assert.ok(store.lookupHostKey('127.0.0.1', sshPort), 'host key should be pinned')
+
+  const status = manager.state().connections[0]
+  const localForward = status.forwards.find((f) => f.id === 'f-local')
+  const socksForward = status.forwards.find((f) => f.id === 'f-socks')
+  assert.ok(localForward.active && localForward.boundPort > 0, 'local forward listening')
+  assert.ok(socksForward.active && socksForward.boundPort > 0, 'socks forward listening')
+
+  // -L: HTTP through the tunnel.
+  const response = await fetch(`http://127.0.0.1:${localForward.boundPort}/`, {
+    signal: AbortSignal.timeout(6000),
+  })
+  assert.equal(response.status, 200)
+  assert.equal(await response.text(), 'pong')
+
+  // -D: manual SOCKS5 CONNECT to the echo target.
+  const socksSocket = net.connect(socksForward.boundPort, '127.0.0.1')
+  await new Promise((resolve, reject) => {
+    socksSocket.once('connect', resolve)
+    socksSocket.once('error', reject)
+  })
+  let socksBuf = Buffer.alloc(0)
+  socksSocket.on('data', (chunk) => {
+    socksBuf = Buffer.concat([socksBuf, chunk])
+  })
+  const wantBytes = async (count) => {
+    const start = Date.now()
+    while (socksBuf.length < count) {
+      assert.ok(Date.now() - start < 5000, 'timeout waiting for socks bytes')
+      await delay(20)
+    }
+    const out = socksBuf.subarray(0, count)
+    socksBuf = socksBuf.subarray(count)
+    return out
+  }
+  socksSocket.write(Buffer.from([0x05, 0x01, 0x00]))
+  assert.deepEqual([...(await wantBytes(2))], [0x05, 0x00])
+  const socksRequest = Buffer.alloc(10)
+  socksRequest.writeUInt8(0x05, 0)
+  socksRequest.writeUInt8(0x01, 1)
+  socksRequest.writeUInt8(0x00, 2)
+  socksRequest.writeUInt8(0x01, 3)
+  socksRequest.writeUInt8(127, 4)
+  socksRequest.writeUInt8(0, 5)
+  socksRequest.writeUInt8(0, 6)
+  socksRequest.writeUInt8(1, 7)
+  socksRequest.writeUInt16BE(echoPort, 8)
+  socksSocket.write(socksRequest)
+  assert.equal((await wantBytes(10))[1], 0x00, 'socks reply success')
+  socksSocket.write('ping')
+  assert.equal((await wantBytes(4)).toString(), 'ping')
+  socksSocket.destroy()
+
+  // Reconnect: kill the SSH server, restart it on the same port with the
+  // same host key; the tunnel must come back by itself.
+  await killServer(sshServer)
+  assert.ok(
+    await waitFor(() => ['reconnecting', 'error'].includes(manager.state().connections[0]?.phase)),
+    'should notice the drop',
+  )
+  sshServer = await startSshServer({ hostKey, password: 'secret', fixedPort: sshPort })
+  assert.ok(
+    await waitFor(() => manager.state().connections[0]?.phase === 'connected', 20000),
+    'should reconnect automatically',
+  )
+  const response2 = await fetch(`http://127.0.0.1:${localForward.boundPort}/`, {
+    signal: AbortSignal.timeout(6000),
+  })
+  assert.equal(await response2.text(), 'pong', '-L tunnel works after reconnect')
+})
+
+test('host key mismatch is rejected', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tm-mismatch-'))
+  const store = new Store({ dataDir: dir })
+  const secrets = { PW: 'secret' }
+
+  const httpTarget = await startHttpTarget()
+  const hostKey1 = makeHostKey()
+  const hostKey2 = makeHostKey()
+  let sshServer = await startSshServer({ hostKey: hostKey1, password: 'secret' })
+  const sshPort = sshServer.address().port
+
+  const manager = new TunnelManager({
+    store,
+    tunables: { reconnectBaseDelayMs: 200, reconnectMaxDelayMs: 1000, readyTimeoutMs: 5000 },
+    credentials: makeCredentials(secrets),
+  })
+  manager.start()
+  t.after(async () => {
+    manager.stop()
+    httpTarget.close()
+    await closeServer(sshServer)
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+
+  manager.reconcile(baseConfig(sshPort, { forwards: [] }))
+  assert.ok(
+    await waitFor(() => manager.state().connections[0]?.phase === 'connected'),
+    'first connection should succeed and pin the host key',
+  )
+
+  // Swap in a server with a different host key on the same port.
+  await killServer(sshServer)
+  sshServer = await startSshServer({ hostKey: hostKey2, password: 'secret', fixedPort: sshPort })
+  // The runner cycles error → reconnecting → error; the mismatch message is
+  // the durable signal (the 'error' phase only lives microseconds).
+  assert.ok(
+    await waitFor(() => /host key mismatch/i.test(manager.state().connections[0]?.lastError || ''), 20000),
+    'mismatched host key should be reported',
+  )
+  const status = manager.state().connections[0]
+  assert.match(status.lastError, /host key mismatch/i)
+})
+
+test('jump chain connects through an intermediate ssh server', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tm-jump-'))
+  const store = new Store({ dataDir: dir })
+  const secrets = { PW: 'target-secret', PW_C1_J1: 'jump-secret' }
+
+  const httpTarget = await startHttpTarget()
+  const httpPort = httpTarget.address().port
+  const jumpKey = makeHostKey()
+  const targetKey = makeHostKey()
+
+  const targetSsh = await startSshServer({ hostKey: targetKey, password: 'target-secret' })
+  const targetPort = targetSsh.address().port
+  const jumpSsh = await startSshServer({ hostKey: jumpKey, password: 'jump-secret' })
+  const jumpPort = jumpSsh.address().port
+
+  const manager = new TunnelManager({
+    store,
+    tunables: { reconnectBaseDelayMs: 200, reconnectMaxDelayMs: 1000, readyTimeoutMs: 5000 },
+    credentials: makeCredentials(secrets),
+  })
+  manager.start()
+  t.after(async () => {
+    manager.stop()
+    httpTarget.close()
+    await closeServer(targetSsh)
+    await closeServer(jumpSsh)
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+
+  manager.reconcile({
+    version: 1,
+    connections: [
+      {
+        id: 'c1',
+        name: 'via-jump',
+        enabled: true,
+        ssh: {
+          host: '127.0.0.1',
+          port: targetPort,
+          user: 'tester',
+          auth: { type: 'password', passwordRef: 'PW' },
+          jumps: [
+            {
+              host: '127.0.0.1',
+              port: jumpPort,
+              user: 'jumpuser',
+              auth: { type: 'password', passwordRef: 'PW_C1_J1' },
+            },
+          ],
+        },
+      },
+    ],
+    forwards: [
+      { id: 'f1', connectionId: 'c1', type: 'local', localPort: 0, remoteHost: '127.0.0.1', remotePort: httpPort, enabled: true },
+    ],
+  })
+
+  assert.ok(
+    await waitFor(() => manager.state().connections[0]?.phase === 'connected', 20000),
+    'jump chain should connect',
+  )
+  const localForward = manager.state().connections[0].forwards.find((f) => f.id === 'f1')
+  assert.ok(localForward.active)
+  const response = await fetch(`http://127.0.0.1:${localForward.boundPort}/`, {
+    signal: AbortSignal.timeout(6000),
+  })
+  assert.equal(await response.text(), 'pong')
+})
+test('resolveDefaultKeyPath prefers ed25519 and returns null when absent', (t) => {
+  const sshDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tm-defkey-unit-'))
+  t.after(() => fs.rmSync(sshDir, { recursive: true, force: true }))
+  assert.equal(resolveDefaultKeyPath(sshDir), null, 'empty dir → null')
+  fs.writeFileSync(path.join(sshDir, 'id_rsa'), 'x')
+  assert.equal(resolveDefaultKeyPath(sshDir), path.join(sshDir, 'id_rsa'))
+  fs.writeFileSync(path.join(sshDir, 'id_ecdsa'), 'x')
+  fs.writeFileSync(path.join(sshDir, 'id_ed25519'), 'x')
+  assert.equal(resolveDefaultKeyPath(sshDir), path.join(sshDir, 'id_ed25519'), 'ed25519 wins over rsa/ecdsa')
+})
+
+test('empty keyPath resolves a default identity and connects', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tm-defkey-'))
+  const sshDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tm-defkey-ssh-'))
+  const store = new Store({ dataDir: dir })
+  const { privateKey } = crypto.generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: 'pkcs1', format: 'pem' },
+  })
+  fs.writeFileSync(path.join(sshDir, 'id_rsa'), privateKey, { mode: 0o600 })
+
+  const sshServer = await startSshServer({ hostKey: makeHostKey(), password: 'secret', acceptPublicKey: true })
+  const sshPort = sshServer.address().port
+
+  const manager = new TunnelManager({
+    store,
+    tunables: { reconnectBaseDelayMs: 200, reconnectMaxDelayMs: 1000, readyTimeoutMs: 5000 },
+    credentials: makeCredentials({}),
+    sshDir,
+  })
+  t.after(async () => {
+    manager.stop()
+    await closeServer(sshServer)
+    fs.rmSync(dir, { recursive: true, force: true })
+    fs.rmSync(sshDir, { recursive: true, force: true })
+  })
+
+  const result = await manager.testConnection({
+    id: 'ck',
+    name: 'default-key',
+    ssh: { host: '127.0.0.1', port: sshPort, user: 'tester', auth: { type: 'key' } },
+  })
+  assert.equal(result.ok, true, `testConnection should succeed with the default key, got: ${result.error || ''}`)
+})
+
+test('missing default identities produce a readable error', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tm-defkey-miss-'))
+  const sshDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tm-defkey-miss-ssh-'))
+  const store = new Store({ dataDir: dir })
+  const manager = new TunnelManager({
+    store,
+    tunables: { reconnectBaseDelayMs: 200, reconnectMaxDelayMs: 1000, readyTimeoutMs: 5000 },
+    credentials: makeCredentials({}),
+    sshDir,
+  })
+  t.after(() => {
+    manager.stop()
+    fs.rmSync(dir, { recursive: true, force: true })
+    fs.rmSync(sshDir, { recursive: true, force: true })
+  })
+
+  const result = await manager.testConnection({
+    id: 'ck',
+    name: 'no-keys',
+    ssh: { host: '127.0.0.1', port: 22, user: 'u', auth: { type: 'key' } },
+  })
+  assert.equal(result.ok, false)
+  assert.match(result.error, /未找到可用密钥/, 'error should explain the default-key search in Chinese')
+  assert.match(result.error, /id_ed25519/, 'error should list the tried candidates')
+})

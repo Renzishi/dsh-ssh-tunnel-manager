@@ -1,0 +1,20 @@
+# Dependencies (installed via npm/pnpm; all pure JS)
+node_modules/
+
+# Logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# OS cruft
+.DS_Store
+Thumbs.db
+
+# Editor / tool directories
+.idea/
+.vscode/
+
+# Local data (the plugin stores its data under $DSH_HOME, never here,
+# but keep stray runtime artifacts out just in case)
+data/
+*.tmp

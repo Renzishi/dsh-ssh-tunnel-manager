@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "SSH 隧道管理",
+    "description": "由 DSH 托管的通用 SSH 隧道管理器。定义 SSH 连接（主机、用户、密钥/密码/agent 认证、跳板链）并挂载任意条转发规则：本地（-L）、远程（-R）、SOCKS5（-D）。DSH 启动时自动连接，断线后按指数退避自动重连，DSH 退出时自动断开。主机密钥首次接受后固定（pin），变更即拒绝；密码经 DSH 凭据服务存储，绝不进入配置或日志。本地监听仅绑定 127.0.0.1。限制：不支持 .ppk 密钥、ProxyCommand、keyboard-interactive/2FA；SOCKS 仅支持 TCP CONNECT。",
+    "detail": "docs/DETAIL.md"
+  }
+}

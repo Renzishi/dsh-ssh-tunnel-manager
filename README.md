@@ -1,0 +1,76 @@
+# dsh-tunnel-manager
+
+General-purpose SSH tunnel manager for [DeepSeek Harness](https://github.com/deepseek-ai/dsh).
+DSH itself becomes the tunnel daemon: define SSH connections and forward rules,
+and DSH connects them at startup, keeps them alive, reconnects with exponential
+backoff, and closes them on exit.
+
+Manage everything in **Settings → SSH 隧道 / SSH tunnels**.
+
+## Features
+
+- **Connections**: host/port/user with key-file (incl. passphrase), password,
+  or SSH-agent auth; multi-level jump chains (ProxyJump semantics).
+- **Forward rules**, any number per connection:
+  - `-L` local port forward (`127.0.0.1:local → remote`)
+  - `-R` remote port forward (subject to the server's `GatewayPorts`)
+  - SOCKS5 proxy (`-D` semantics, TCP CONNECT only)
+- **Lifecycle**: connect on DSH start, exponential-backoff reconnect
+  (1s → 30s, configurable), graceful teardown on exit; live status and a
+  recent-events log in the settings UI (3s polling).
+- **Security defaults**: listeners bind `127.0.0.1` only; server host keys are
+  pinned on first use (accept-new) and a changed key is refused; passwords and
+  key passphrases go through the DSH credentials service (0600 file fallback);
+  the host API is loopback-only behind the standard web auth plus a custom
+  header check.
+- **Key ergonomics**: empty key path falls back to the default identities
+  (`~/.ssh/id_ed25519` → `id_ecdsa` → `id_rsa`); a dropdown lists the
+  `id_*` keys found in `~/.ssh` (names/paths only, contents never read).
+- **Import**: read hosts from `~/.ssh/config` (HostName/User/Port/IdentityFile/
+  ProxyJump; `Include`/`Match` and `ProxyCommand` are not supported — the UI
+  warns about the latter).
+
+## Install (local directory)
+
+In the Web GUI: **Plugins → Add plugin →** pick this directory. The bundle's
+`node_modules` (if present) is used as-is; otherwise run `npm install` here
+first (all dependencies are pure JS — no compiler needed).
+
+Requires DSH `^0.2.3-alpha.4` (see `engines.dsh` in `package.json`).
+
+Windows: see [`WINDOWS-INSTALL.md`](WINDOWS-INSTALL.md) (Chinese).
+
+## Develop / test
+
+```sh
+npm test               # hermetic in-process ssh2 server tests (no network needed)
+```
+
+The suite covers config validation, the SOCKS5 state machine, and end-to-end
+tunnels (-L, SOCKS, jump chains, reconnect, host-key pinning) against an
+in-process ssh2 server, plus client-render smoke tests.
+
+## Project layout
+
+```
+index.js            host half: config schema, API routes, engine lifecycle
+client.js           client half: the Settings → SSH tunnels section
+lib/engine.js       connection runners, jump chains, -L/-R/SOCKS, reconnect
+lib/store.js        config persistence, validation, known-hosts pinning, secrets
+lib/socks5.js       minimal SOCKS5 server (CONNECT)
+lib/ssh-config.js   ~/.ssh/config parser for the import dialog
+lib/util.js         small stream/error helpers
+locale/             zh + en dictionaries (host-side metadata)
+docs/DETAIL.md      full Chinese guide
+test/               node:test suites (run via npm test)
+```
+
+## Known limitations (v1)
+
+- No `.ppk` (PuTTY) keys, no `ProxyCommand`, no 2FA/keyboard-interactive.
+- SOCKS5 is TCP CONNECT only (no UDP ASSOCIATE).
+- `-R` depends on the SSH server's `GatewayPorts`/`AllowTcpForwarding`.
+- Import does not expand `Include` or evaluate `Match` blocks.
+- Windows' built-in OpenSSH agent has limited compatibility with ssh2;
+  prefer key-file auth.
+- No agent tools are registered (by design, for v1).
