@@ -45,6 +45,24 @@ test('validateConfig allows an empty keyPath (default key fallback)', () => {
   assert.equal(config.connections[1].ssh.auth.keyPath, '')
 })
 
+test('validateConfig normalizes remote forward target host', () => {
+  const config = validateConfig({
+    version: 1,
+    connections: [
+      { id: 'c1', name: 'x', ssh: { host: 'h', user: 'u', auth: { type: 'key', keyPath: '' } } },
+    ],
+    forwards: [
+      { id: 'f1', connectionId: 'c1', type: 'remote', localPort: 3080, remotePort: 8082 },
+      { id: 'f2', connectionId: 'c1', type: 'remote', localPort: 3081, remotePort: 8083, remoteHost: '  219.230.74.123 ' },
+    ],
+  })
+  // Missing/empty target host defaults to loopback (ssh -R semantics).
+  assert.equal(config.forwards[0].remoteHost, '127.0.0.1')
+  assert.equal(config.forwards[0].remoteBindAddr, '127.0.0.1')
+  // Explicit target host is trimmed and preserved.
+  assert.equal(config.forwards[1].remoteHost, '219.230.74.123')
+})
+
 test('validateConfig rejects invalid configs with readable messages', () => {
   assert.throws(
     () =>

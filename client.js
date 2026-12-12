@@ -76,7 +76,9 @@ window.__ModuleLoader__.load({
         ruleSocks: 'SOCKS5 -D',
         fLocalPort: '本地端口',
         fRemoteHost: '目标主机',
+        fRemoteHostDefault: '留空 = 127.0.0.1',
         fRemotePort: '目标端口',
+        fRemoteListenPort: '远端监听端口',
         fRemoteBindAddr: '服务器绑定地址',
         fEnabledRule: '启用',
         forwardActive: '监听中',
@@ -151,7 +153,9 @@ window.__ModuleLoader__.load({
         ruleSocks: 'SOCKS5 -D',
         fLocalPort: 'Local port',
         fRemoteHost: 'Target host',
+        fRemoteHostDefault: 'empty = 127.0.0.1',
         fRemotePort: 'Target port',
+        fRemoteListenPort: 'Remote listen port',
         fRemoteBindAddr: 'Server bind address',
         fEnabledRule: 'Enabled',
         forwardActive: 'Listening',
@@ -711,7 +715,7 @@ window.__ModuleLoader__.load({
           fwd.type === 'local'
             ? `127.0.0.1:${fwd.localPort} → ${fwd.remoteHost}:${fwd.remotePort}`
             : fwd.type === 'remote'
-              ? `${fwd.remoteBindAddr}:${fwd.remotePort} (server) → 127.0.0.1:${fwd.localPort}`
+              ? `${fwd.remoteBindAddr}:${fwd.remotePort} (server) → ${fwd.remoteHost || '127.0.0.1'}:${fwd.localPort}`
               : `socks5://127.0.0.1:${fwd.localPort}`;
         const fwdStatus = status ? forwardStatusFor(status, fwd.id) : null;
         const stateLabel = !editable
@@ -948,7 +952,7 @@ window.__ModuleLoader__.load({
                 h('option', { value: 'remote' }, t('ruleRemote')),
                 h('option', { value: 'socks' }, t('ruleSocks')),
               );
-              const localPortField = h(Field, { label: fwd.type === 'remote' ? t('fLocalPort') : t('fLocalPort'), narrow: true },
+              const localPortField = h(Field, { label: fwd.type === 'remote' ? t('fRemotePort') : t('fLocalPort'), narrow: true },
                 h('input', {
                   className: 'tm-input',
                   type: 'number',
@@ -974,13 +978,20 @@ window.__ModuleLoader__.load({
                 );
               } else if (fwd.type === 'remote') {
                 extraFields.push(
+                  h(Field, { label: t('fRemoteHost') },
+                    h('input', {
+                      className: 'tm-input',
+                      value: fwd.remoteHost || '',
+                      placeholder: t('fRemoteHostDefault'),
+                      onChange: (event) => setForward(index, { remoteHost: event.target.value }),
+                    })),
                   h(Field, { label: t('fRemoteBindAddr') },
                     h('input', {
                       className: 'tm-input',
                       value: fwd.remoteBindAddr,
                       onChange: (event) => setForward(index, { remoteBindAddr: event.target.value }),
                     })),
-                  h(Field, { label: t('fRemotePort'), narrow: true },
+                  h(Field, { label: t('fRemoteListenPort'), narrow: true },
                     h('input', {
                       className: 'tm-input',
                       type: 'number',

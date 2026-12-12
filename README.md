@@ -15,7 +15,8 @@ Manage everything in **Settings → SSH 隧道 / SSH tunnels**.
   or SSH-agent auth; multi-level jump chains (ProxyJump semantics).
 - **Forward rules**, any number per connection:
   - `-L` local port forward (`127.0.0.1:local → remote`)
-  - `-R` remote port forward (subject to the server's `GatewayPorts`)
+  - `-R` remote port forward (target host defaults to `127.0.0.1`,
+    configurable; subject to the server's `GatewayPorts`)
   - SOCKS5 proxy (`-D` semantics, TCP CONNECT only)
 - **Lifecycle**: connect on DSH start, exponential-backoff reconnect
   (1s → 30s, configurable), graceful teardown on exit; live status and a

@@ -58,6 +58,7 @@ function startSshServer({ hostKey, password, fixedPort, acceptPublicKey = false 
   // ssh2 emits 'authentication'/'tcpip' on the per-connection session, not
   // on the Server instance; register them in the connection callback.
   const sessions = new Set()
+  const remoteListeners = new Set()
   const server = new SSHServer({ hostKeys: [hostKey] }, (session) => {
     sessions.add(session)
     session.on('error', () => {})
@@ -93,9 +94,61 @@ function startSshServer({ hostKey, password, fixedPort, acceptPublicKey = false 
         }
       })
     })
+    // -R support: accept tcpip-forward requests, bind the port locally, and
+    // deliver incoming connections to the client as forwarded-tcpip channels.
+    // The client only emits 'tcp connection' when the channel's bound
+    // address:port matches what forwardIn registered, so pass the request's
+    // bindAddr/bindPort as the channel's bound pair.
+    session.on('request', (accept, reject, name, data) => {
+      if (name !== 'tcpip-forward') {
+        try {
+          reject && reject()
+        } catch {
+          /* ignore */
+        }
+        return
+      }
+      const addr = data.bindAddr || '127.0.0.1'
+      const listener = net.createServer((conn) => {
+        conn.on('error', () => {})
+        session.forwardOut(
+          addr,
+          data.bindPort,
+          conn.remoteAddress || '127.0.0.1',
+          conn.remotePort || 0,
+          (err, channel) => {
+            if (err || !channel) {
+              conn.destroy()
+              return
+            }
+            channel.on('error', () => conn.destroy())
+            channel.on('close', () => conn.destroy())
+            conn.on('close', () => channel.destroy())
+            conn.pipe(channel)
+            channel.pipe(conn)
+          },
+        )
+      })
+      listener.once('error', () => {
+        try {
+          reject && reject()
+        } catch {
+          /* ignore */
+        }
+      })
+      listener.listen(data.bindPort, addr, () => {
+        remoteListeners.add(listener)
+        try {
+          accept && accept()
+        } catch {
+          /* ignore */
+        }
+      })
+    })
   })
   server.on('error', () => {})
   server.sessions = sessions
+  server.remoteListeners = remoteListeners
   return new Promise((resolve, reject) => {
     server.once('error', reject)
     server.listen(fixedPort || 0, '127.0.0.1', () => {
@@ -106,6 +159,13 @@ function startSshServer({ hostKey, password, fixedPort, acceptPublicKey = false 
 }
 
 function closeServer(server) {
+  for (const listener of server.remoteListeners || []) {
+    try {
+      listener.close()
+    } catch {
+      /* ignore */
+    }
+  }
   return new Promise((resolve) => {
     try {
       server.close(() => resolve())
@@ -462,4 +522,108 @@ test('missing default identities produce a readable error', async (t) => {
   assert.equal(result.ok, false)
   assert.match(result.error, /未找到可用密钥/, 'error should explain the default-key search in Chinese')
   assert.match(result.error, /id_ed25519/, 'error should list the tried candidates')
+})
+
+test('-R remote forward reaches a custom target host end-to-end', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tm-engine-r-'))
+  const store = new Store({ dataDir: dir })
+  const credentials = makeCredentials({ PW: 'secret' })
+
+  // The target listens on the IPv6 loopback ONLY: if the engine connected to
+  // a hardcoded 127.0.0.1 instead of rule.remoteHost, this would be refused.
+  const echoTarget = net.createServer((socket) => {
+    socket.on('error', () => {})
+    socket.on('data', (data) => socket.write(data))
+  })
+  try {
+    await new Promise((resolve, reject) => {
+      echoTarget.once('error', reject)
+      echoTarget.listen(0, '::1', () => {
+        echoTarget.removeListener('error', reject)
+        resolve()
+      })
+    })
+  } catch {
+    t.skip('IPv6 loopback unavailable')
+    return
+  }
+  const echoPort = echoTarget.address().port
+
+  // Pick a free port for the remote-side listener.
+  const remotePort = await new Promise((resolve, reject) => {
+    const probe = net.createServer()
+    probe.once('error', reject)
+    probe.listen(0, '127.0.0.1', () => {
+      const { port } = probe.address()
+      probe.close(() => resolve(port))
+    })
+  })
+
+  const hostKey = makeHostKey()
+  const sshServer = await startSshServer({ hostKey, password: 'secret' })
+  const sshPort = sshServer.address().port
+
+  const manager = new TunnelManager({
+    store,
+    tunables: { reconnectBaseDelayMs: 200, reconnectMaxDelayMs: 1000, readyTimeoutMs: 5000 },
+    credentials,
+  })
+  manager.start()
+  let connector = null
+  t.after(async () => {
+    if (connector) connector.destroy()
+    await delay(100)
+    manager.stop()
+    echoTarget.close()
+    await closeServer(sshServer)
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+
+  manager.reconcile(
+    baseConfig(sshPort, {
+      forwards: [
+        {
+          id: 'f-r',
+          connectionId: 'c1',
+          type: 'remote',
+          localPort: echoPort,
+          remoteHost: '::1',
+          remotePort,
+          remoteBindAddr: '127.0.0.1',
+          enabled: true,
+        },
+      ],
+    }),
+  )
+
+  assert.ok(
+    await waitFor(() => manager.state().connections[0]?.phase === 'connected'),
+    'connection should reach connected phase',
+  )
+  assert.ok(
+    await waitFor(() => manager.state().connections[0]?.forwards.find((f) => f.id === 'f-r')?.active),
+    'remote forward should become active (forwardIn accepted by the server)',
+  )
+
+  // Connect to the remote-side listener; the data must reach the ::1 target
+  // and come back through the tunnel.
+  connector = net.connect(remotePort, '127.0.0.1')
+  await new Promise((resolve, reject) => {
+    connector.once('connect', resolve)
+    connector.once('error', reject)
+  })
+  const echo = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('echo timeout')), 6000)
+    connector.once('data', (data) => {
+      clearTimeout(timer)
+      resolve(data.toString())
+    })
+    connector.once('error', (err) => {
+      clearTimeout(timer)
+      reject(err)
+    })
+    connector.write('ping')
+  })
+  assert.equal(echo, 'ping')
+  connector.destroy()
 })
