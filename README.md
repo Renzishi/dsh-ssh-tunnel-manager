@@ -44,7 +44,8 @@ From a local checkout (development): pick the directory in the same dialog;
 run `npm install` there first if `node_modules` is absent (all dependencies
 are pure JS — no compiler needed).
 
-Requires DSH `^0.2.3-alpha.4` (see `engines.dsh` in `package.json`).
+Requires DSH 0.2.3-alpha.4 or newer — no upper bound (see `engines.dsh`
+in `package.json`).
 
 > **Install troubleshooting:** if the installer reports `ERR_PNPM_IGNORED_BUILDS`
 > mentioning `ssh2` / `cpu-features`, that is pnpm's build-script policy blocking
