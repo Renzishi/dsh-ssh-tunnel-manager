@@ -46,6 +46,13 @@ are pure JS — no compiler needed).
 
 Requires DSH `^0.2.3-alpha.4` (see `engines.dsh` in `package.json`).
 
+> **Install troubleshooting:** if the installer reports `ERR_PNPM_IGNORED_BUILDS`
+> mentioning `ssh2` / `cpu-features`, that is pnpm's build-script policy blocking
+> ssh2's *optional* native accelerator scripts. The plugin runs fine without them
+> (pure-JS fallback — no compiler needed). To silence the error, run
+> `pnpm approve-builds` in your DSH profile directory, or add `ssh2: true` and
+> `'cpu-features': true` under `allowBuilds:` in the profile's `pnpm-workspace.yaml`.
+
 Windows users: prefer key-file auth (the built-in OpenSSH agent has limited
 ssh2 compatibility); see [README.zh.md](README.zh.md) for Windows-specific
 notes in Chinese.

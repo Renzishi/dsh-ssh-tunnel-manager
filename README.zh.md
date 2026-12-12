@@ -41,6 +41,13 @@ DSH 自身充当隧道守护进程：定义 SSH 连接与转发规则，DSH 启�
 要求 DSH 版本 `^0.2.3-alpha.4`（见 `package.json` 的 `engines.dsh`；
 PowerShell 里 `dsh --version` 查看，低于 0.2.3 会被 engines 检查拦截）。
 
+> **安装报错排查**：若安装器报 `ERR_PNPM_IGNORED_BUILDS`（提到 `ssh2` /
+> `cpu-features`），那是 pnpm 的构建脚本策略拦截了 ssh2 的**可选**原生加速
+> 脚本。插件不依赖它们（纯 JS 回退，无需编译器即可完整运行）。想消除报错：
+> 在 DSH profile 目录执行 `pnpm approve-builds`，或在 profile 的
+> `pnpm-workspace.yaml` 的 `allowBuilds:` 下添加 `ssh2: true` 与
+> `'cpu-features': true`。
+
 ### Windows 注意事项
 
 安装方式与上面相同（**Plugins → Add plugin** 里输入包名或 `github:` 源即可）；
