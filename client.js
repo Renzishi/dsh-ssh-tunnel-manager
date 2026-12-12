@@ -632,6 +632,7 @@ window.__ModuleLoader__.load({
           } else if (fwd.type === 'remote') {
             out.remotePort = Number(fwd.remotePort) || 0;
             out.remoteBindAddr = (fwd.remoteBindAddr || '127.0.0.1').trim();
+            out.remoteHost = (fwd.remoteHost || '127.0.0.1').trim();
           }
           return out;
         });
