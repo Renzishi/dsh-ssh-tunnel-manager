@@ -41,12 +41,12 @@ DSH 自身充当隧道守护进程：定义 SSH 连接与转发规则，DSH 启�
 要求 DSH 版本 `^0.2.3-alpha.4`（见 `package.json` 的 `engines.dsh`；
 PowerShell 里 `dsh --version` 查看，低于 0.2.3 会被 engines 检查拦截）。
 
-### Windows 安装
+### Windows 注意事项
 
-- **无需**安装 Node 依赖或编译器：如果拿到的是压缩包，已附带 `node_modules`
-  （全部纯 JS）；从 npm/GitHub 安装则由 pnpm 自动处理。
-- 把文件夹解压/复制到任意位置（路径建议避免中文和空格），
-  例如 `C:\Users\<用户名>\dsh-ssh-tunnel-manager`。
+安装方式与上面相同（**Plugins → Add plugin** 里输入包名或 `github:` 源即可）；
+依赖由 pnpm 自动安装，全部是纯 JS，**无需安装 Node 依赖或编译器**。
+以下是 Windows 特有的注意事项：
+
 - **密钥位置**：Windows 上 OpenSSH 使用 `C:\Users\<用户名>\.ssh\`（即 `~/.ssh`），
   「导入 ~/.ssh/config」读取的就是这个文件。
 - **认证建议用密钥文件**（填私钥路径或留空用默认密钥）。Windows 自带的
