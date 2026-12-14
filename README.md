@@ -38,9 +38,6 @@ DSH 自身充当隧道守护进程：定义 SSH 连接与转发规则，DSH 启�
 从本地目录安装（开发用）：同一对话框里选择目录即可；如果目录里没有
 `node_modules`，先在其中运行 `npm install`（依赖全部是纯 JS，无需编译器）。
 
-要求 DSH 版本 **>=0.2.2-rc.1 且 <0.4.0-0**（见 `package.json` 的
-`engines.dsh`；`dsh --version` 查看，范围之外的版本会被 engines 检查拦截）。
-
 > **安装报错排查**：若安装器报 `ERR_PNPM_IGNORED_BUILDS`（提到 `ssh2` /
 > `cpu-features`），那是 pnpm 的构建脚本策略拦截了 ssh2 的**可选**原生加速
 > 脚本。插件不依赖它们（纯 JS 回退，无需编译器即可完整运行）。想消除报错：

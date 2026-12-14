@@ -44,7 +44,7 @@
     "test": "node --test test/"
   },
   "dependencies": {
-    "@deepseek-ai/dsh-credentials": "^0.2.3-alpha.4",
+    "@deepseek-ai/dsh-credentials": ">=0.2.2-rc.1 <0.4.0-0",
     "@deepseek-ai/schemastery": "^3.20.0-alpha.3",
     "ssh-config": "^5.3.0",
     "ssh2": "^1.17.0"

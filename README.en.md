@@ -44,8 +44,6 @@ From a local checkout (development): pick the directory in the same dialog;
 run `npm install` there first if `node_modules` is absent (all dependencies
 are pure JS — no compiler needed).
 
-Requires DSH >=0.2.2-rc.1 and <0.4.0-0 (see `engines.dsh` in `package.json`).
-
 > **Install troubleshooting:** if the installer reports `ERR_PNPM_IGNORED_BUILDS`
 > mentioning `ssh2` / `cpu-features`, that is pnpm's build-script policy blocking
 > ssh2's *optional* native accelerator scripts. The plugin runs fine without them
