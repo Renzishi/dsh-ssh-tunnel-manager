@@ -193,6 +193,63 @@ export function apply(ctx, config) {
     })
   })
 
+  // Server-Sent Events: push error-level engine notifications (connection
+  // drops, connect/forward failures) to the client so it can surface a toast
+  // without polling. The route handler owns the response (the webserver does
+  // not end it after the handler resolves), so we keep it open and stream SSE
+  // frames. Auth is the same loopback + trusted-header check as every other
+  // route; the client reaches it with fetch() (which can set the header), not
+  // EventSource (which cannot).
+  register(`${API_PREFIX}/events`, (request, response) => {
+    if (request.method !== 'GET') {
+      sendJson(response, 405, { ok: false, error: 'method not allowed' })
+      return undefined
+    }
+    return new Promise((resolve) => {
+      let closed = false
+      let unsubscribe = () => {}
+      let heartbeat = null
+      const cleanup = () => {
+        if (closed) return
+        closed = true
+        if (heartbeat) clearInterval(heartbeat)
+        unsubscribe()
+        try {
+          response.end()
+        } catch {
+          /* socket already gone */
+        }
+        resolve()
+      }
+      response.writeHead(200, {
+        'content-type': 'text/event-stream; charset=utf-8',
+        'cache-control': 'no-store',
+        connection: 'keep-alive',
+        'x-accel-buffering': 'no',
+      })
+      response.write('retry: 5000\n\n')
+      response.write(': connected\n\n')
+      unsubscribe = manager.onNotification((event) => {
+        if (closed) return
+        try {
+          response.write(`data: ${JSON.stringify(event)}\n\n`)
+        } catch {
+          cleanup()
+        }
+      })
+      heartbeat = setInterval(() => {
+        if (closed) return
+        try {
+          response.write(': ping\n\n')
+        } catch {
+          cleanup()
+        }
+      }, 20000)
+      response.on('close', cleanup)
+      request.on('error', cleanup)
+    })
+  })
+
   register(`${API_PREFIX}/save`, async (request, response) => {
     if (request.method !== 'POST') {
       sendJson(response, 405, { ok: false, error: 'method not allowed' })

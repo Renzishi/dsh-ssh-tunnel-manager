@@ -93,6 +93,7 @@ window.__ModuleLoader__.load({
         recentEvents: '最近事件',
         configDir: '配置目录',
         loadError: '配置加载异常',
+        dismissNotice: '关闭通知',
         noConnections: '还没有连接。点击“新建连接”添加，或从 ~/.ssh/config 导入。',
         actionFailed: '操作失败',
         testOk: '连接成功',
@@ -168,6 +169,7 @@ window.__ModuleLoader__.load({
         recentEvents: 'Recent events',
         configDir: 'Config directory',
         loadError: 'Config load problem',
+        dismissNotice: 'Dismiss notification',
         noConnections: 'No connections yet. Create one, or import from ~/.ssh/config.',
         actionFailed: 'Action failed',
         testOk: 'Connection OK',
@@ -247,6 +249,47 @@ window.__ModuleLoader__.load({
         throw new Error(json.error || `HTTP ${response.status}`);
       }
       return json;
+    }
+
+    /**
+     * Read the host's SSE notification stream. Uses fetch (not EventSource)
+     * so we can attach the trusted header the /events route requires; the
+     * response body is consumed as a stream and SSE frames are parsed here.
+     * Resolves only when the stream ends or the signal aborts.
+     */
+    async function connectEventStream(onEvent, signal) {
+      const response = await fetch(API + '/events', {
+        headers: { 'x-dsh-ssh-tunnel-manager': '1' },
+        signal,
+      });
+      if (!response.ok || !response.body) {
+        throw new Error(`event stream failed: HTTP ${response.status}`);
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let separator;
+        while ((separator = buffer.indexOf('\n\n')) !== -1) {
+          const frame = buffer.slice(0, separator);
+          buffer = buffer.slice(separator + 2);
+          const payload = frame
+            .split('\n')
+            .filter((line) => line.startsWith('data:'))
+            .map((line) => line.slice(5).trim())
+            .join('\n');
+          if (payload) {
+            try {
+              onEvent(JSON.parse(payload));
+            } catch {
+              /* ignore malformed frame */
+            }
+          }
+        }
+      }
     }
 
     function emptyJump() {
@@ -1118,6 +1161,55 @@ window.__ModuleLoader__.load({
       );
     }
 
+    const TOAST_CSS = `
+.tm-toast-layer{position:fixed;right:16px;bottom:16px;z-index:10000;display:flex;flex-direction:column;gap:8px;pointer-events:none}
+.tm-toast{pointer-events:auto;display:flex;align-items:flex-start;gap:8px;max-width:380px;padding:10px 12px;border:1px solid var(--dsw-elevation-stroke-color,rgba(255,255,255,.14));border-left:3px solid var(--dsw-alias-state-danger-primary,#d64545);border-radius:8px;background:var(--dsw-alias-bg-overlay,#2a2a2a);color:var(--dsw-alias-label-primary,#eee);box-shadow:var(--dsw-elevation-prominent,0 6px 20px rgba(0,0,0,.35));font-size:13px;line-height:1.45;animation:tm-toast-in .18s ease-out}
+.tm-toast-message{flex:1;overflow-wrap:anywhere}
+.tm-toast-close{flex:none;appearance:none;border:0;background:transparent;color:var(--dsw-alias-label-secondary,#999);cursor:pointer;font-size:16px;line-height:1;padding:0 2px;font-family:inherit}
+.tm-toast-close:hover{color:var(--dsw-alias-label-primary,#eee)}
+@keyframes tm-toast-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+`;
+
+    /**
+     * Always-mounted shell.overlay entry: subscribes to the notice store fed
+     * by the SSE stream and renders a self-contained toast (own <style>, theme
+     * tokens, plugin-prefixed classes) when a connection error/disconnect is
+     * pushed. Auto-dismisses after 8s; the close button dismisses immediately.
+     */
+    function TunnelNoticeOverlay({ t, noticeStore }) {
+      const notice = useSyncExternalStore(noticeStore.subscribe, noticeStore.getSnapshot);
+      const [dismissedId, setDismissedId] = useState(null);
+
+      useEffect(() => {
+        if (!notice) return undefined;
+        const timer = setTimeout(() => setDismissedId(notice.id), 8000);
+        return () => clearTimeout(timer);
+      }, [notice]);
+
+      if (!notice || dismissedId === notice.id) return null;
+
+      return h(
+        'div',
+        { className: 'tm-toast-layer' },
+        h('style', null, TOAST_CSS),
+        h(
+          'div',
+          { className: 'tm-toast', role: 'alert' },
+          h('span', { className: 'tm-toast-message' }, notice.message),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'tm-toast-close',
+              'aria-label': t('dismissNotice'),
+              onClick: () => noticeStore.dismiss(),
+            },
+            '×',
+          ),
+        ),
+      );
+    }
+
     return {
       inject: ['slots', 'locale'],
       apply(ctx) {
@@ -1138,6 +1230,91 @@ window.__ModuleLoader__.load({
               inject: () => ({ t, locale: localeApi }),
             },
             TunnelSection,
+          ),
+        );
+
+        // --- Live error notifications: SSE push -> global toast ---
+        const noticeListeners = new Set();
+        let currentNotice = null;
+        let noticeSeq = 0;
+        const publishNotice = () => {
+          for (const listener of noticeListeners) {
+            try {
+              listener();
+            } catch {
+              /* ignore */
+            }
+          }
+        };
+        const noticeStore = {
+          subscribe(listener) {
+            noticeListeners.add(listener);
+            return () => noticeListeners.delete(listener);
+          },
+          getSnapshot() {
+            return currentNotice;
+          },
+          publish(event) {
+            currentNotice = {
+              id: ++noticeSeq,
+              message: (event && event.message) || '',
+              level: (event && event.level) || 'error',
+            };
+            publishNotice();
+          },
+          dismiss() {
+            if (currentNotice === null) return;
+            currentNotice = null;
+            publishNotice();
+          },
+        };
+
+        // Keep the SSE stream alive for the lifetime of the plugin; reconnect
+        // after a drop (host restart, transient network) with a short delay.
+        ctx.effect(() => {
+          const controller = new AbortController();
+          let stopped = false;
+          // Sleep that resolves early when the effect is disposed, so the
+          // reconnect loop unwinds immediately instead of waiting out the timer.
+          const sleep = (ms) =>
+            new Promise((resolve) => {
+              const timer = setTimeout(resolve, ms);
+              controller.signal.addEventListener(
+                'abort',
+                () => {
+                  clearTimeout(timer);
+                  resolve();
+                },
+                { once: true },
+              );
+            });
+          const run = async () => {
+            while (!stopped && !controller.signal.aborted) {
+              try {
+                await connectEventStream((event) => noticeStore.publish(event), controller.signal);
+              } catch {
+                /* stream dropped; retry below */
+              }
+              if (stopped || controller.signal.aborted) break;
+              await sleep(3000);
+            }
+          };
+          run();
+          return () => {
+            stopped = true;
+            controller.abort();
+          };
+        }, 'dsh-ssh-tunnel-manager:notice-stream');
+
+        ctx.slots.inject('shell.overlay', () =>
+          ctx.slots.register(
+            {
+              name: 'shell.overlay',
+              id: 'ssh-tunnel-manager.notice',
+              locale: NS,
+              inject: () => ({ t, noticeStore }),
+            },
+            TunnelNoticeOverlay,
           ),
         );
       },

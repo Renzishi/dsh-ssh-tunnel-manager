@@ -57,10 +57,12 @@ function loadClientModule(mockReact) {
 
 function makeMockCtx() {
   const registrations = []
+  const disposers = []
   const ctx = {
     effect(fn) {
-      fn()
-      return () => {}
+      const dispose = fn()
+      if (typeof dispose === 'function') disposers.push(dispose)
+      return typeof dispose === 'function' ? dispose : () => {}
     },
     locale: {
       register(ns, dictionaries) {
@@ -89,19 +91,31 @@ function makeMockCtx() {
     },
   }
   ctx.registrations = registrations
+  // Runs every effect disposer (e.g. the SSE reconnect loop) so tests do not
+  // leave long-lived handles keeping the event loop alive.
+  ctx.dispose = () => {
+    for (const dispose of disposers.splice(0).reverse()) {
+      try {
+        dispose()
+      } catch {
+        /* ignore */
+      }
+    }
+  }
   return ctx
 }
 
 // --- tests -----------------------------------------------------------------
 
-test('client module registers the settings section with locale props', () => {
+test('client module registers the settings section with locale props', (t) => {
   const module = loadClientModule(makeMockReact())
   const ctx = makeMockCtx()
+  t.after(() => ctx.dispose())
   module.apply(ctx)
 
   assert.equal(ctx.__ns, 'dsh-ssh-tunnel-manager')
   assert.ok(ctx.__dictionaries.zh && ctx.__dictionaries.en, 'zh+en dictionaries registered')
-  assert.equal(ctx.registrations.length, 1, 'exactly one slot registration')
+  assert.equal(ctx.registrations.length, 2, 'settings section + notice overlay registered')
 
   const { desc, component } = ctx.registrations[0]
   assert.equal(desc.name, 'settings.section')
@@ -113,11 +127,17 @@ test('client module registers the settings section with locale props', () => {
   assert.equal(typeof props.t, 'function', 'inject provides t')
   assert.ok(props.locale && typeof props.locale.subscribe === 'function', 'inject provides locale API')
   assert.equal(typeof component, 'function')
+
+  const notice = ctx.registrations[1]
+  assert.equal(notice.desc.name, 'shell.overlay')
+  assert.equal(notice.desc.id, 'ssh-tunnel-manager.notice')
+  assert.equal(typeof notice.component, 'function')
 })
 
-test('section renders empty state without throwing', () => {
+test('section renders empty state without throwing', (t) => {
   const module = loadClientModule(makeMockReact())
   const ctx = makeMockCtx()
+  t.after(() => ctx.dispose())
   module.apply(ctx)
   const { component } = ctx.registrations[0]
 
@@ -126,7 +146,7 @@ test('section renders empty state without throwing', () => {
   assert.equal(tree.props.className, 'tm-root')
 })
 
-test('section renders populated state (cards, forwards, events)', () => {
+test('section renders populated state (cards, forwards, events)', (t) => {
   const snapshot = {
     ok: true,
     config: {
@@ -176,6 +196,7 @@ test('section renders populated state (cards, forwards, events)', () => {
   const seeds = [snapshot, '', null, false, null, '', '', '', null, '']
   const module = loadClientModule(makeMockReact(seeds))
   const ctx = makeMockCtx()
+  t.after(() => ctx.dispose())
   module.apply(ctx)
   const { component } = ctx.registrations[0]
 

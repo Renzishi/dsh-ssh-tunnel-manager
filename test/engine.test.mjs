@@ -464,6 +464,30 @@ test('resolveDefaultKeyPath prefers ed25519 and returns null when absent', (t) =
   assert.equal(resolveDefaultKeyPath(sshDir), path.join(sshDir, 'id_ed25519'), 'ed25519 wins over rsa/ecdsa')
 })
 
+test('onNotification receives error events but not info events', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tm-notify-unit-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const manager = new TunnelManager({ store: new Store({ dataDir: dir }), tunables: {} })
+
+  const received = []
+  const unsubscribe = manager.onNotification((event) => received.push(event))
+
+  manager._pushEvent('error', 'boom', 'conn-1')
+  manager._pushEvent('info', 'just info', 'conn-1')
+  manager._pushEvent('error', 'boom2', 'conn-2')
+
+  assert.equal(received.length, 2, 'only error-level events are notified')
+  assert.equal(received[0].level, 'error')
+  assert.equal(received[0].message, 'boom')
+  assert.equal(received[0].connectionId, 'conn-1')
+  assert.ok(received[0].t > 0, 'event carries a timestamp')
+  assert.equal(received[1].message, 'boom2')
+
+  unsubscribe()
+  manager._pushEvent('error', 'after-unsub', 'conn-3')
+  assert.equal(received.length, 2, 'unsubscribing stops delivery')
+})
+
 test('empty keyPath resolves a default identity and connects', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tm-defkey-'))
   const sshDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tm-defkey-ssh-'))
