@@ -12,7 +12,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import ssh2 from 'ssh2'
-import { TunnelManager, resolveDefaultKeyPath } from '../lib/engine.js'
+import { TunnelManager, resolveDefaultKeyPath, connectStage } from '../lib/engine.js'
 import { Store } from '../lib/store.js'
 
 const { Server: SSHServer } = ssh2
@@ -626,4 +626,73 @@ test('-R remote forward reaches a custom target host end-to-end', async (t) => {
   })
   assert.equal(echo, 'ping')
   connector.destroy()
+})
+
+test('network drop during handshake rejects cleanly without crashing the process', async (t) => {
+  // Regression: when the connection dies before the SSH handshake completes,
+  // ssh2 emits 'error' on the client twice — first the socket error, then
+  // (from the socket 'close' -> onDone) "Connection lost before handshake".
+  // connectStage used to attach its handler with `once`, so the second emit
+  // hit a client with no 'error' listener and EventEmitter rethrew it as an
+  // uncaught exception that took down the whole host process. The handler must
+  // stay attached for the client's whole life and tolerate repeated emits.
+  const uncaught = []
+  const onUncaught = (err) => uncaught.push(err)
+  process.on('uncaughtException', onUncaught)
+  t.after(() => process.removeListener('uncaughtException', onUncaught))
+
+  // Plain TCP server that hard-resets each connection right after the client's
+  // banner arrives — a stand-in for a network drop mid-handshake. resetAndDestroy
+  // sends RST so the client socket sees ECONNRESET ('error') followed by 'close',
+  // which is exactly the two-emit pattern that used to crash.
+  const rstServer = net.createServer((socket) => {
+    socket.on('error', () => {})
+    let dropped = false
+    const drop = () => {
+      if (dropped) return
+      dropped = true
+      if (typeof socket.resetAndDestroy === 'function') socket.resetAndDestroy()
+      else socket.destroy()
+    }
+    socket.once('data', () => setTimeout(drop, 10))
+    socket.once('close', drop)
+  })
+  await new Promise((resolve) => rstServer.listen(0, '127.0.0.1', resolve))
+  const port = rstServer.address().port
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tm-drop-'))
+  const store = new Store({ dataDir: dir })
+  t.after(() => {
+    try {
+      rstServer.close(() => {})
+    } catch {
+      /* ignore */
+    }
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+
+  const context = {
+    store,
+    tunables: { readyTimeoutMs: 5000, keepaliveCountMax: 3, keepaliveIntervalMs: 0 },
+    credentials: null,
+    overridePassword: 'irrelevant',
+    onStageError: () => {},
+  }
+  const stage = { host: '127.0.0.1', port, user: 'u', auth: { type: 'password' }, label: 'target' }
+
+  let rejected = null
+  try {
+    await connectStage(context, stage)
+  } catch (err) {
+    rejected = err
+  }
+  // Let ssh2's deferred socket 'close' -> onDone emit fire before asserting.
+  await delay(400)
+
+  assert.ok(rejected, 'connectStage should reject when the handshake is dropped')
+  assert.deepEqual(
+    uncaught.map((e) => (e && e.message) || String(e)),
+    [],
+    'no uncaught exception may escape a handshake-phase drop',
+  )
 })
