@@ -1,6 +1,6 @@
 {
   "name": "dsh-ssh-tunnel-manager",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "license": "GPL-2.0-only",
   "author": "renzishi",
   "description": "General-purpose SSH tunnel manager for DeepSeek Harness: -L/-R/SOCKS forwards, jump chains, auto-reconnect, host-key pinning.",
